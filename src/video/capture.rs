@@ -19,6 +19,14 @@ pub struct CaptureConfig {
 
 pub trait FrameCapture {
     fn read_frame(&mut self) -> Result<Option<VideoFrame>>;
+
+    fn reported_fps(&self) -> Option<f32> {
+        None
+    }
+
+    fn reported_resolution(&self) -> Option<(u32, u32)> {
+        None
+    }
 }
 
 pub fn create_capture(config: CaptureConfig) -> Result<Box<dyn FrameCapture>> {
@@ -28,6 +36,8 @@ pub fn create_capture(config: CaptureConfig) -> Result<Box<dyn FrameCapture>> {
 pub struct OpenCvCapture {
     cap: videoio::VideoCapture,
     source: VideoSource,
+    source_fps: Option<f32>,
+    source_resolution: Option<(u32, u32)>,
     next_frame_index: u64,
     bgr: Mat,
     rgba: Mat,
@@ -63,15 +73,25 @@ impl OpenCvCapture {
             }
         }
 
-        let _ = cap.set(videoio::CAP_PROP_FRAME_WIDTH, config.width as f64);
-        let _ = cap.set(videoio::CAP_PROP_FRAME_HEIGHT, config.height as f64);
-        if config.target_fps > 0 {
-            let _ = cap.set(videoio::CAP_PROP_FPS, config.target_fps as f64);
+        if matches!(&config.source, VideoSource::Camera { .. }) {
+            let _ = cap.set(videoio::CAP_PROP_FRAME_WIDTH, config.width as f64);
+            let _ = cap.set(videoio::CAP_PROP_FRAME_HEIGHT, config.height as f64);
+            if config.target_fps > 0 {
+                let _ = cap.set(videoio::CAP_PROP_FPS, config.target_fps as f64);
+            }
         }
+
+        let source_fps = normalize_capture_fps(cap.get(videoio::CAP_PROP_FPS).unwrap_or(0.0));
+        let source_resolution = normalize_capture_resolution(
+            cap.get(videoio::CAP_PROP_FRAME_WIDTH).unwrap_or(0.0),
+            cap.get(videoio::CAP_PROP_FRAME_HEIGHT).unwrap_or(0.0),
+        );
 
         Ok(Self {
             cap,
             source: config.source,
+            source_fps,
+            source_resolution,
             next_frame_index: 0,
             bgr: Mat::default(),
             rgba: Mat::default(),
@@ -80,6 +100,14 @@ impl OpenCvCapture {
 }
 
 impl FrameCapture for OpenCvCapture {
+    fn reported_fps(&self) -> Option<f32> {
+        self.source_fps
+    }
+
+    fn reported_resolution(&self) -> Option<(u32, u32)> {
+        self.source_resolution
+    }
+
     fn read_frame(&mut self) -> Result<Option<VideoFrame>> {
         let read_ok = self
             .cap
@@ -238,4 +266,31 @@ fn now_ms() -> u128 {
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default()
         .as_millis()
+}
+
+fn normalize_capture_fps(raw_fps: f64) -> Option<f32> {
+    if !raw_fps.is_finite() {
+        return None;
+    }
+
+    let fps = raw_fps as f32;
+    if (1.0..=240.0).contains(&fps) {
+        Some(fps)
+    } else {
+        None
+    }
+}
+
+fn normalize_capture_resolution(raw_width: f64, raw_height: f64) -> Option<(u32, u32)> {
+    if !raw_width.is_finite() || !raw_height.is_finite() {
+        return None;
+    }
+
+    let width = raw_width.round() as u32;
+    let height = raw_height.round() as u32;
+    if width == 0 || height == 0 {
+        return None;
+    }
+
+    Some((width, height))
 }

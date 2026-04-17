@@ -74,7 +74,7 @@ impl Default for VideoSection {
             source: VideoSource::default(),
             width: 1280,
             height: 720,
-            target_fps: 30,
+            target_fps: 60,
         }
     }
 }
