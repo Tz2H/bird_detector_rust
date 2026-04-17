@@ -1,0 +1,23 @@
+[app]
+title = "Bird Detector"
+
+[model]
+model_path = "models/yolo11m.onnx"
+
+[video]
+width = 1280
+height = 720
+target_fps = 30
+
+[video.source]
+kind = "camera"
+index = 0
+
+[detection]
+confidence_threshold = 0.25
+nms_iou_threshold = 0.45
+target_labels = ["bird"]
+
+[storage]
+output_dir = "output"
+auto_save = true
