@@ -1,7 +1,7 @@
 # Configuration Reference
 
-Runtime configuration is loaded from TOML through `--config <PATH>`.
-If no config path is provided, built-in defaults are used.
+Runtime configuration is loaded from TOML.
+If `--config <PATH>` is provided, that file is used; otherwise `config/default.toml` is used.
 
 ## Default Configuration
 

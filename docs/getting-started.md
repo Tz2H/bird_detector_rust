@@ -24,7 +24,7 @@ cargo run -- --headless
 
 Headless mode does:
 
-- Load TOML config (or defaults).
+- Load TOML config (uses `config/default.toml` unless `--config` is provided).
 - Run startup checks.
 - Initialize ONNX Runtime session.
 - Execute one warmup inference.
@@ -35,10 +35,10 @@ Headless mode does:
 cargo run
 ```
 
-Or with explicit config:
+Or with explicit config override:
 
 ```bash
-cargo run -- --config config/default.toml
+cargo run -- --config config/custom.toml
 ```
 
 ## First Run Flow

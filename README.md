@@ -19,16 +19,16 @@ Real-time bird detection desktop app built with Rust, ONNX Runtime, OpenCV, and 
 cargo run -- --headless
 ```
 
-3. Launch the desktop app:
+3. Launch the desktop app (uses `config/default.toml` by default):
 
 ```bash
 cargo run
 ```
 
-4. Run with explicit config file:
+4. Run with explicit config file override:
 
 ```bash
-cargo run -- --config config/default.toml
+cargo run -- --config config/custom.toml
 ```
 
 ## Runtime Inputs
@@ -45,7 +45,7 @@ cargo run -- --config config/default.toml
 ## CLI
 
 ```text
---config <PATH>    Path to TOML config file
+--config <PATH>    Path to TOML config file (default: config/default.toml)
 --headless         Run startup checks and inference warmup only
 ```
 

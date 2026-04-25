@@ -13,7 +13,10 @@ use tracing_subscriber::EnvFilter;
 #[command(name = "bird-detector-rust")]
 #[command(about = "Rust YOLO bird detection app bootstrap")]
 struct Cli {
-    #[arg(long, help = "Path to a TOML config file")]
+    #[arg(
+        long,
+        help = "Path to a TOML config file (default: config/default.toml)"
+    )]
     config: Option<PathBuf>,
 
     #[arg(long, default_value_t = false, help = "Run startup checks only")]
@@ -54,8 +57,11 @@ fn main() -> Result<()> {
     init_tracing();
 
     let cli = Cli::parse();
-    let config = AppConfig::load_from_optional_file(cli.config.as_deref())
-        .context("failed to load app config")?;
+    let config_path = cli
+        .config
+        .unwrap_or_else(|| PathBuf::from("config/default.toml"));
+    let config = AppConfig::load_from_optional_file(Some(config_path.as_path()))
+        .with_context(|| format!("failed to load app config from {}", config_path.display()))?;
 
     let startup = run_startup_checks(&config);
     startup.log_summary();
