@@ -46,7 +46,22 @@ cargo run -- --config config/custom.toml
 1. Start in camera mode by default.
 2. In the left control panel, select `Camera` or `Video file`.
 3. For video files, click `Import video` and then `Apply source`.
-4. Click `Start` and `Stop` to control runtime processing.
+4. Click `Start detection` / `Stop detection` to control runtime processing.
+
+## Performance Defaults (Ver 2.0)
+
+Default `config/default.toml` enables:
+
+- `performance.preview_fps_cap = 30`
+- `performance.max_inference_workers = 1`
+- `performance.ort_intra_threads = "auto_safe"`
+- `performance.async_storage = true`
+
+## Output Notes
+
+- Output file path: `output/session-<timestamp>.detections.json`.
+- With `async_storage = true`, file content is NDJSON.
+- With `async_storage = false`, file content is JSON array.
 
 ## Logging
 

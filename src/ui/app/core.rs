@@ -1,18 +1,17 @@
-use std::borrow::Cow;
 use std::time::Instant;
 
 use eframe::egui;
 use tracing::{info, warn};
 
+use crate::app_state::AppState;
 use crate::config::VideoSource;
 use crate::detector::inference::InferenceEngine;
+use crate::detector::types::DetectionResult;
 use crate::storage::models::DetectionRecord;
-use crate::video::capture::{CaptureConfig, FrameCapture, StubCapture, create_capture};
+use crate::video::capture::CaptureConfig;
+use crate::video::frame::VideoFrame;
 
-use super::helpers::{
-    configure_visuals, heatmap_rgb, now_ms, parse_path_input, recommended_inference_worker_count,
-    source_label,
-};
+use super::helpers::{configure_visuals, heatmap_rgb, now_ms, recommended_inference_worker_count};
 use super::*;
 
 impl BirdDetectorApp {
@@ -230,24 +229,6 @@ impl BirdDetectorApp {
         (self.config.video.width, self.config.video.height)
     }
 
-    pub(super) fn poll_capture_events(&mut self) {
-        while let Ok(event) = self.capture_worker.event_rx.try_recv() {
-            match event {
-                CaptureEvent::EndOfStream => {
-                    if matches!(self.config.video.source, VideoSource::File { .. }) {
-                        self.last_error =
-                            Some("video reached end and playback is stopped".to_string());
-                        self.state.running = false;
-                    }
-                }
-                CaptureEvent::Error(err) => {
-                    self.last_error = Some(format!("capture failed: {err}"));
-                    self.state.running = false;
-                }
-            }
-        }
-    }
-
     fn inference_submit_interval(&self) -> Duration {
         Duration::from_secs_f32(1.0 / MAX_INFERENCE_SUBMIT_FPS)
     }
@@ -266,7 +247,14 @@ impl BirdDetectorApp {
             return;
         };
 
-        self.capture_latency_ms.record(captured.capture_ms);
+        let CapturedFrame {
+            frame,
+            capture_ms,
+            preview_width,
+            preview_height,
+            preview_rgba,
+        } = captured;
+        self.capture_latency_ms.record(capture_ms);
 
         let frame_started = Instant::now();
         if let Some(last_tick) = self.last_processed_at {
@@ -276,7 +264,6 @@ impl BirdDetectorApp {
             }
         }
 
-        let frame = captured.frame;
         self.last_processed_at = Some(frame_started);
         self.last_frame_index = frame.meta.frame_index;
         self.last_frame_size = Some((frame.width, frame.height));
@@ -287,15 +274,9 @@ impl BirdDetectorApp {
         }
 
         let upload_started = Instant::now();
-        let (preview_width, preview_height, preview_rgba) = downsample_preview_rgba(
-            &frame.rgba,
-            frame.width,
-            frame.height,
-            self.preview_downscale_divisor,
-        );
         let image = egui::ColorImage::from_rgba_unmultiplied(
             [preview_width as usize, preview_height as usize],
-            preview_rgba.as_ref(),
+            &preview_rgba,
         );
 
         match &mut self.frame_texture {
@@ -346,73 +327,6 @@ impl BirdDetectorApp {
         self.inference_notify.notify_one();
     }
 
-    fn capture_config_for_source(&self, source: VideoSource) -> CaptureConfig {
-        CaptureConfig {
-            source,
-            width: self.config.video.width,
-            height: self.config.video.height,
-            target_fps: self.config.video.target_fps,
-        }
-    }
-
-    pub(super) fn apply_source_switch(&mut self, source: VideoSource) {
-        let capture_config = self.capture_config_for_source(source.clone());
-        let (new_worker, source_fps, source_resolution, capture_error) =
-            Self::build_capture_worker(
-                capture_config,
-                source.clone(),
-                self.config.performance.preview_fps_cap,
-            );
-
-        let old_worker = std::mem::replace(&mut self.capture_worker, new_worker);
-        Self::shutdown_capture_worker(old_worker);
-
-        self.source_reported_fps = source_fps;
-        self.source_reported_resolution = source_resolution;
-        self.config.video.source = source.clone();
-        self.frame_texture = None;
-        self.last_frame_size = None;
-        self.last_frame_index = 0;
-        self.last_detections.clear();
-        self.last_processed_at = None;
-        self.last_inference_submit_at = None;
-        self.last_error = capture_error;
-        self.state.running = true;
-
-        info!("video source switched: {}", source_label(&source));
-        if let VideoSource::File { .. } = source {
-            if let Some(fps) = self.source_reported_fps {
-                info!("video source FPS detected: {:.2}", fps);
-            } else {
-                warn!("video source FPS is unavailable, falling back to configured target_fps");
-            }
-            if let Some((width, height)) = self.source_reported_resolution {
-                info!("video source resolution detected: {}x{}", width, height);
-            } else {
-                warn!(
-                    "video source resolution is unavailable, falling back to configured width/height"
-                );
-            }
-        }
-    }
-
-    pub(super) fn apply_selected_source_mode(&mut self) {
-        match self.source_mode {
-            SourceMode::Camera => {
-                let index = self.camera_index_input.max(0);
-                self.camera_index_input = index;
-                self.apply_source_switch(VideoSource::Camera { index });
-            }
-            SourceMode::Video => {
-                let Some(path) = parse_path_input(&self.video_path_input) else {
-                    self.last_error = Some("please import or enter a video path first".to_string());
-                    return;
-                };
-                self.apply_source_switch(VideoSource::File { path });
-            }
-        }
-    }
-
     pub(super) fn flush_storage_now(&mut self) -> Result<(), String> {
         let Some(storage) = &mut self.storage else {
             return Ok(());
@@ -423,70 +337,6 @@ impl BirdDetectorApp {
         let flush_ms = started.elapsed().as_secs_f64() as f32 * 1000.0;
         self.flush_latency_ms.record(flush_ms);
         flush_result
-    }
-
-    pub(super) fn note_ui_frame_latency(&mut self, frame_ms: f32) {
-        self.ui_frame_latency_ms.record(frame_ms);
-        let should_adjust = self
-            .last_adaptive_adjust_at
-            .map(|last| last.elapsed() >= Duration::from_secs(1))
-            .unwrap_or(true);
-
-        if !should_adjust {
-            return;
-        }
-
-        let base_cap = self.config.performance.preview_fps_cap as f32;
-        let ui_p95 = self.ui_frame_latency_ms.p95();
-        if ui_p95 > 25.0 {
-            self.adaptive_preview_fps_cap = (self.adaptive_preview_fps_cap - 2.0).max(15.0);
-            self.preview_downscale_divisor =
-                (self.preview_downscale_divisor + 1).min(MAX_PREVIEW_DOWNSCALE_DIVISOR);
-        } else if ui_p95 < 16.0 {
-            self.adaptive_preview_fps_cap = (self.adaptive_preview_fps_cap + 1.0).min(base_cap);
-            self.preview_downscale_divisor = self.preview_downscale_divisor.saturating_sub(1).max(1);
-        }
-        self.last_adaptive_adjust_at = Some(Instant::now());
-    }
-
-    pub(super) fn adaptive_preview_fps_cap(&self) -> f32 {
-        self.adaptive_preview_fps_cap
-    }
-
-    pub(super) fn preview_downscale_divisor(&self) -> u32 {
-        self.preview_downscale_divisor
-    }
-
-    pub(super) fn capture_latency_p50(&self) -> f32 {
-        self.capture_latency_ms.p50()
-    }
-
-    pub(super) fn capture_latency_p95(&self) -> f32 {
-        self.capture_latency_ms.p95()
-    }
-
-    pub(super) fn texture_upload_latency_p50(&self) -> f32 {
-        self.texture_upload_latency_ms.p50()
-    }
-
-    pub(super) fn texture_upload_latency_p95(&self) -> f32 {
-        self.texture_upload_latency_ms.p95()
-    }
-
-    pub(super) fn flush_latency_p50(&self) -> f32 {
-        self.flush_latency_ms.p50()
-    }
-
-    pub(super) fn flush_latency_p95(&self) -> f32 {
-        self.flush_latency_ms.p95()
-    }
-
-    pub(super) fn ui_frame_latency_p50(&self) -> f32 {
-        self.ui_frame_latency_ms.p50()
-    }
-
-    pub(super) fn ui_frame_latency_p95(&self) -> f32 {
-        self.ui_frame_latency_ms.p95()
     }
 
     pub(super) fn handle_inference_results(&mut self, ctx: &egui::Context) {
@@ -584,236 +434,6 @@ impl BirdDetectorApp {
                 self.heatmap_texture =
                     Some(ctx.load_texture("heatmap_preview", image, egui::TextureOptions::LINEAR));
             }
-        }
-    }
-
-    fn build_capture_worker(
-        capture_config: CaptureConfig,
-        source: VideoSource,
-        preview_fps_cap: u32,
-    ) -> (
-        CaptureWorker,
-        Option<f32>,
-        Option<(u32, u32)>,
-        Option<String>,
-    ) {
-        match create_capture(capture_config.clone()) {
-            Ok(capture) => {
-                info!("video capture initialized via OpenCV");
-                let source_fps = capture.reported_fps();
-                let source_resolution = capture.reported_resolution();
-                (
-                    Self::spawn_capture_worker(capture, source, preview_fps_cap),
-                    source_fps,
-                    source_resolution,
-                    None,
-                )
-            }
-            Err(err) => {
-                let message = format!("OpenCV capture init failed, fallback to stub: {err}");
-                warn!("{}", message);
-                let fallback = Box::new(StubCapture::new(capture_config)) as Box<dyn FrameCapture>;
-                (
-                    Self::spawn_capture_worker(fallback, source, preview_fps_cap),
-                    None,
-                    None,
-                    Some(message),
-                )
-            }
-        }
-    }
-
-    fn spawn_capture_worker(
-        mut capture: Box<dyn FrameCapture>,
-        source: VideoSource,
-        preview_fps_cap: u32,
-    ) -> CaptureWorker {
-        let latest_frame = Arc::new(Mutex::new(None::<CapturedFrame>));
-        let latest_frame_for_thread = Arc::clone(&latest_frame);
-        let (event_tx, event_rx) = mpsc::channel::<CaptureEvent>();
-        let (stop_tx, stop_rx) = mpsc::channel::<()>();
-        let capped_fps = preview_fps_cap.max(1) as f32;
-        let min_interval = Duration::from_secs_f32(1.0 / capped_fps);
-
-        let join_handle = std::thread::spawn(move || {
-            loop {
-                if stop_rx.try_recv().is_ok() {
-                    break;
-                }
-
-                let capture_started = Instant::now();
-                match capture.read_frame() {
-                    Ok(Some(frame)) => {
-                        let capture_ms = capture_started.elapsed().as_secs_f64() as f32 * 1000.0;
-                        let mut slot = latest_frame_for_thread
-                            .lock()
-                            .expect("capture frame mutex poisoned");
-                        *slot = Some(CapturedFrame { frame, capture_ms });
-                        let elapsed = capture_started.elapsed();
-                        if elapsed < min_interval {
-                            std::thread::sleep(min_interval - elapsed);
-                        }
-                    }
-                    Ok(None) => {
-                        if matches!(source, VideoSource::File { .. }) {
-                            let _ = event_tx.send(CaptureEvent::EndOfStream);
-                            break;
-                        }
-                        std::thread::sleep(Duration::from_millis(2));
-                    }
-                    Err(err) => {
-                        let _ = event_tx.send(CaptureEvent::Error(err.to_string()));
-                        break;
-                    }
-                }
-            }
-        });
-
-        CaptureWorker {
-            latest_frame,
-            event_rx,
-            stop_tx: Some(stop_tx),
-            join_handle: Some(join_handle),
-        }
-    }
-
-    fn shutdown_capture_worker(mut worker: CaptureWorker) {
-        if let Some(stop_tx) = worker.stop_tx.take() {
-            let _ = stop_tx.send(());
-        }
-        if let Some(join_handle) = worker.join_handle.take() {
-            let _ = join_handle.join();
-        }
-    }
-
-    pub(super) fn draw_detection_boxes(
-        &self,
-        painter: &egui::Painter,
-        draw_rect: egui::Rect,
-        frame_width: u32,
-        frame_height: u32,
-    ) {
-        if frame_width == 0 || frame_height == 0 {
-            return;
-        }
-
-        let x_scale = draw_rect.width() / frame_width as f32;
-        let y_scale = draw_rect.height() / frame_height as f32;
-        let stroke = egui::Stroke::new(2.0, egui::Color32::from_rgb(22, 185, 230));
-
-        for detection in &self.last_detections {
-            let x1 = draw_rect.left() + detection.bbox.x * x_scale;
-            let y1 = draw_rect.top() + detection.bbox.y * y_scale;
-            let x2 = draw_rect.left() + (detection.bbox.x + detection.bbox.width) * x_scale;
-            let y2 = draw_rect.top() + (detection.bbox.y + detection.bbox.height) * y_scale;
-
-            let rect = egui::Rect::from_min_max(egui::pos2(x1, y1), egui::pos2(x2, y2));
-            painter.rect_filled(
-                rect,
-                6,
-                egui::Color32::from_rgba_premultiplied(23, 168, 208, 26),
-            );
-            painter.rect_stroke(rect, 6, stroke, egui::StrokeKind::Outside);
-
-            let label = format!("{} {:.0}%", detection.label, detection.confidence * 100.0);
-            let label_pos = egui::pos2(x1, (y1 - 4.0).max(draw_rect.top() + 14.0));
-            let text_size = egui::vec2((label.len() as f32 * 7.5).max(72.0), 18.0);
-            let label_rect =
-                egui::Rect::from_min_size(label_pos + egui::vec2(-4.0, -15.0), text_size);
-            painter.rect_filled(
-                label_rect,
-                6,
-                egui::Color32::from_rgba_premultiplied(228, 245, 252, 235),
-            );
-            painter.rect_stroke(
-                label_rect,
-                6,
-                egui::Stroke::new(1.0, egui::Color32::from_rgb(86, 136, 165)),
-                egui::StrokeKind::Inside,
-            );
-            painter.text(
-                label_pos,
-                egui::Align2::LEFT_BOTTOM,
-                label,
-                egui::FontId::proportional(13.0),
-                egui::Color32::from_rgb(23, 52, 73),
-            );
-        }
-
-        let info_badge_rect = egui::Rect::from_min_size(
-            draw_rect.left_top() + egui::vec2(8.0, 8.0),
-            egui::vec2(196.0, 22.0),
-        );
-        painter.rect_filled(
-            info_badge_rect,
-            8,
-            egui::Color32::from_rgba_premultiplied(224, 239, 251, 220),
-        );
-        painter.rect_stroke(
-            info_badge_rect,
-            8,
-            egui::Stroke::new(1.0, egui::Color32::from_rgb(117, 155, 181)),
-            egui::StrokeKind::Inside,
-        );
-        painter.text(
-            draw_rect.left_top() + egui::vec2(14.0, 12.0),
-            egui::Align2::LEFT_TOP,
-            format!(
-                "Frame {} | {} detection(s)",
-                self.last_frame_index,
-                self.last_detections.len()
-            ),
-            egui::FontId::proportional(13.0),
-            egui::Color32::from_rgb(28, 56, 78),
-        );
-    }
-}
-
-fn downsample_preview_rgba<'a>(
-    rgba: &'a [u8],
-    width: u32,
-    height: u32,
-    divisor: u32,
-) -> (u32, u32, Cow<'a, [u8]>) {
-    if divisor <= 1 || width <= 1 || height <= 1 {
-        return (width, height, Cow::Borrowed(rgba));
-    }
-
-    let downscale = divisor.max(1);
-    let preview_width = (width / downscale).max(1);
-    let preview_height = (height / downscale).max(1);
-
-    if preview_width == width && preview_height == height {
-        return (width, height, Cow::Borrowed(rgba));
-    }
-
-    let mut reduced = Vec::with_capacity(preview_width as usize * preview_height as usize * 4);
-    for y in 0..preview_height {
-        let src_y = (y.saturating_mul(downscale)).min(height - 1);
-        for x in 0..preview_width {
-            let src_x = (x.saturating_mul(downscale)).min(width - 1);
-            let src_idx = ((src_y as usize * width as usize) + src_x as usize) * 4;
-            reduced.extend_from_slice(&rgba[src_idx..src_idx + 4]);
-        }
-    }
-
-    (preview_width, preview_height, Cow::Owned(reduced))
-}
-
-impl Drop for BirdDetectorApp {
-    fn drop(&mut self) {
-        let worker = std::mem::replace(
-            &mut self.capture_worker,
-            CaptureWorker {
-                latest_frame: Arc::new(Mutex::new(None)),
-                event_rx: mpsc::channel().1,
-                stop_tx: None,
-                join_handle: None,
-            },
-        );
-        Self::shutdown_capture_worker(worker);
-        if let Some(storage) = &mut self.storage {
-            let _ = storage.shutdown();
         }
     }
 }

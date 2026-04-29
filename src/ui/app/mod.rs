@@ -1,5 +1,6 @@
 use std::collections::VecDeque;
 use std::path::PathBuf;
+use std::sync::atomic::AtomicU32;
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread::JoinHandle;
@@ -40,6 +41,9 @@ struct InferenceTask {
 struct CapturedFrame {
     frame: VideoFrame,
     capture_ms: f32,
+    preview_width: u32,
+    preview_height: u32,
+    preview_rgba: Vec<u8>,
 }
 
 #[derive(Debug)]
@@ -61,6 +65,7 @@ enum CaptureEvent {
 struct CaptureWorker {
     latest_frame: Arc<Mutex<Option<CapturedFrame>>>,
     event_rx: Receiver<CaptureEvent>,
+    preview_downscale_divisor: Arc<AtomicU32>,
     stop_tx: Option<Sender<()>>,
     join_handle: Option<JoinHandle<()>>,
 }
@@ -145,6 +150,13 @@ pub struct BirdDetectorApp {
     last_error: Option<String>,
 }
 
+mod capture_worker;
+mod control_panel;
 mod core;
 mod helpers;
+mod overlay;
+mod preview_panel;
+mod telemetry;
+mod top_bar;
 mod view;
+mod view_widgets;

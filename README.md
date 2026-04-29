@@ -5,9 +5,13 @@ Real-time bird detection desktop app built with Rust, ONNX Runtime, OpenCV, and 
 ## Features
 
 - Camera mode and local video file mode with runtime switching.
-- ONNX Runtime inference with a small worker pool for better CPU utilization.
-- Live preview with detection boxes, runtime stats, and heatmap preview.
-- Auto-save detection records as JSON for offline analysis.
+- Dedicated capture worker thread and latest-frame handoff for low-latency preview.
+- ONNX Runtime inference with configurable worker cap and runtime thread strategy.
+- Adaptive preview tuning (dynamic preview FPS cap and preview downscale under UI pressure).
+- Live preview with detection boxes, runtime stats, latency percentiles, and heatmap preview.
+- Auto-save detection records with two storage modes:
+  - async NDJSON append mode (default)
+  - sync JSON-array flush mode
 - Headless startup check mode for CI/smoke verification.
 
 ## Quick Start
@@ -40,7 +44,10 @@ cargo run -- --config config/custom.toml
 ## Output
 
 - Detection records are saved to `output/session-<timestamp>.detections.json` when `storage.auto_save = true`.
-- The app flushes JSON periodically and when stopping the stream.
+- Output format depends on `performance.async_storage`:
+  - `true` (default): NDJSON (one JSON object per line)
+  - `false`: JSON array (single document)
+- Manual `Stop` triggers an explicit storage flush.
 
 ## CLI
 
@@ -63,7 +70,7 @@ cargo run -- --config config/custom.toml
 config/         Runtime config templates
 docs/           Project documentation
 models/         ONNX model files
-output/         Detection JSON outputs
+output/         Detection outputs
 src/            Rust source code
 visualization/  Offline plotting utility (Python)
 ```

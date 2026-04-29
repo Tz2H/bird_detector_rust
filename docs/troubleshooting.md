@@ -24,6 +24,16 @@ Fix:
 - Verify `[video.source] kind = "file"` and `path` exists.
 - For quick smoke test, switch source to camera.
 
+## Startup Failed: performance.max_inference_workers must be greater than 0
+
+Symptom:
+
+- Startup check reports worker-count configuration error.
+
+Fix:
+
+- Set `performance.max_inference_workers` to at least `1`.
+
 ## OpenCV Cannot Open Camera or Video
 
 Symptom:
@@ -52,17 +62,32 @@ Fix:
 - Check `detection.target_labels` contains valid COCO labels (for example `bird`).
 - Verify model input/output layout is compatible with current decode logic.
 
-## Output JSON Not Generated
+## Output File Exists But JSON Parsing Fails
 
 Symptom:
 
-- No files under `output/`.
+- A downstream parser expects JSON array, but loading output fails.
+
+Cause:
+
+- `performance.async_storage = true` writes NDJSON (one JSON object per line).
 
 Fix:
 
-- Ensure `storage.auto_save = true`.
-- Let the app run for a few seconds so periodic flush can happen.
-- Click `Stop` once to force an additional flush attempt.
+- Either update parser to support NDJSON.
+- Or set `performance.async_storage = false` to emit JSON array format.
+
+## Output Not Flushed Yet
+
+Symptom:
+
+- File exists but appears partially written or stale.
+
+Fix:
+
+- Click `Stop detection` to force explicit flush.
+- In async mode, worker also flushes periodically (timeout/batch).
+- Wait briefly before reading files immediately after start.
 
 ## Performance Is Lower Than Expected
 
@@ -74,8 +99,9 @@ Fix:
 
 - Close CPU-heavy background tasks.
 - Use lower-resolution camera settings in config.
-- Try shorter/lighter video clips for testing.
-- Check logs to verify worker pool and ONNX thread settings are applied.
+- Keep `performance.max_inference_workers` conservative (often `1` works best for UI smoothness).
+- Keep `performance.ort_intra_threads = "auto_safe"` (currently the supported mode).
+- Check runtime panel p95 latency metrics (UI/Capture/Upload/Flush) to identify bottleneck.
 
 ## Useful Diagnostics
 
