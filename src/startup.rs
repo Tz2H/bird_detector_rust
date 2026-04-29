@@ -103,6 +103,22 @@ pub fn run_startup_checks(config: &AppConfig) -> StartupChecks {
         });
     }
 
+    if config.performance.preview_fps_cap == 0 {
+        checks.issues.push(StartupIssue {
+            level: StartupIssueLevel::Warning,
+            message:
+                "performance.preview_fps_cap is 0; preview repaint loop may become too aggressive"
+                    .to_string(),
+        });
+    }
+
+    if config.performance.max_inference_workers == 0 {
+        checks.issues.push(StartupIssue {
+            level: StartupIssueLevel::Error,
+            message: "performance.max_inference_workers must be greater than 0".to_string(),
+        });
+    }
+
     if !(0.0..=1.0).contains(&config.detection.confidence_threshold) {
         checks.issues.push(StartupIssue {
             level: StartupIssueLevel::Error,

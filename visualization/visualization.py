@@ -95,12 +95,7 @@ def load_detections(json_files: list[Path]) -> list[Detection]:
     detections: list[Detection] = []
 
     for json_file in json_files:
-        with json_file.open("r", encoding="utf-8") as f:
-            payload = json.load(f)
-
-        if not isinstance(payload, list):
-            continue
-
+        payload = load_json_or_ndjson(json_file)
         for item in payload:
             if not isinstance(item, dict):
                 continue
@@ -126,6 +121,34 @@ def load_detections(json_files: list[Path]) -> list[Detection]:
             )
 
     return detections
+
+
+def load_json_or_ndjson(path: Path) -> list[dict[str, Any]]:
+    with path.open("r", encoding="utf-8") as f:
+        raw = f.read()
+
+    stripped = raw.strip()
+    if not stripped:
+        return []
+
+    if stripped.startswith("["):
+        payload = json.loads(stripped)
+        if isinstance(payload, list):
+            return [item for item in payload if isinstance(item, dict)]
+        return []
+
+    rows: list[dict[str, Any]] = []
+    for line in raw.splitlines():
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            item = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        if isinstance(item, dict):
+            rows.append(item)
+    return rows
 
 
 def draw_summary_figure(

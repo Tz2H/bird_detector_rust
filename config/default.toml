@@ -21,3 +21,9 @@ target_labels = ["bird"]
 [storage]
 output_dir = "output"
 auto_save = true
+
+[performance]
+preview_fps_cap = 30
+max_inference_workers = 1
+ort_intra_threads = "auto_safe"
+async_storage = true

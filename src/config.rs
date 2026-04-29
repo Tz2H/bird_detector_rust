@@ -16,6 +16,8 @@ pub struct AppConfig {
     pub detection: DetectionSection,
     #[serde(default)]
     pub storage: StorageSection,
+    #[serde(default)]
+    pub performance: PerformanceSection,
 }
 
 impl AppConfig {
@@ -129,13 +131,40 @@ impl Default for StorageSection {
     }
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PerformanceSection {
+    pub preview_fps_cap: u32,
+    pub max_inference_workers: usize,
+    #[serde(default)]
+    pub ort_intra_threads: OrtIntraThreadsMode,
+    pub async_storage: bool,
+}
+
+impl Default for PerformanceSection {
+    fn default() -> Self {
+        Self {
+            preview_fps_cap: 30,
+            max_inference_workers: 1,
+            ort_intra_threads: OrtIntraThreadsMode::AutoSafe,
+            async_storage: true,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum OrtIntraThreadsMode {
+    #[default]
+    AutoSafe,
+}
+
 #[cfg(test)]
 mod tests {
     use std::fs;
     use std::path::PathBuf;
     use std::time::{SystemTime, UNIX_EPOCH};
 
-    use super::AppConfig;
+    use super::{AppConfig, OrtIntraThreadsMode};
 
     #[test]
     fn load_default_config_when_path_missing() {
@@ -176,6 +205,12 @@ target_labels = ["bird", "person"]
 [storage]
 output_dir = "output"
 auto_save = true
+
+[performance]
+preview_fps_cap = 30
+max_inference_workers = 1
+ort_intra_threads = "auto_safe"
+async_storage = true
 "#;
 
         fs::write(&temp_path, raw).expect("should write temp config");
@@ -188,5 +223,12 @@ auto_save = true
         assert_eq!(cfg.video.target_fps, 24);
         assert!((cfg.detection.confidence_threshold - 0.5).abs() < f32::EPSILON);
         assert_eq!(cfg.detection.target_labels, vec!["bird", "person"]);
+        assert_eq!(cfg.performance.preview_fps_cap, 30);
+        assert_eq!(cfg.performance.max_inference_workers, 1);
+        assert_eq!(
+            cfg.performance.ort_intra_threads,
+            OrtIntraThreadsMode::AutoSafe
+        );
+        assert!(cfg.performance.async_storage);
     }
 }

@@ -17,7 +17,7 @@ pub struct CaptureConfig {
     pub target_fps: u32,
 }
 
-pub trait FrameCapture {
+pub trait FrameCapture: Send {
     fn read_frame(&mut self) -> Result<Option<VideoFrame>>;
 
     fn reported_fps(&self) -> Option<f32> {

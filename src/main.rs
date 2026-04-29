@@ -71,11 +71,12 @@ fn main() -> Result<()> {
         anyhow::bail!("startup checks failed")
     }
 
-    let mut inference = InferenceEngine::load_with_settings(
+    let mut inference = InferenceEngine::load_with_runtime_settings(
         config.model.model_path.clone(),
         config.detection.confidence_threshold,
         config.detection.nms_iou_threshold,
         &config.detection.target_labels,
+        config.performance.ort_intra_threads.clone(),
     )
     .context("failed to initialize ONNX Runtime inference engine")?;
     inference

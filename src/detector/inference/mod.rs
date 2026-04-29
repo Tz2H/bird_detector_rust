@@ -9,6 +9,7 @@ use ort::session::builder::GraphOptimizationLevel;
 use ort::value::TensorRef;
 use tracing::info;
 
+use crate::config::OrtIntraThreadsMode;
 use crate::detector::postprocess::{filter_by_confidence, non_max_suppression};
 use crate::detector::types::DetectionResult;
 use crate::video::frame::FrameMetadata;
@@ -57,6 +58,22 @@ impl InferenceEngine {
         nms_iou_threshold: f32,
         target_labels: &[String],
     ) -> Result<Self> {
+        Self::load_with_runtime_settings(
+            model_path,
+            confidence_threshold,
+            nms_iou_threshold,
+            target_labels,
+            OrtIntraThreadsMode::AutoSafe,
+        )
+    }
+
+    pub fn load_with_runtime_settings(
+        model_path: PathBuf,
+        confidence_threshold: f32,
+        nms_iou_threshold: f32,
+        target_labels: &[String],
+        ort_intra_threads: OrtIntraThreadsMode,
+    ) -> Result<Self> {
         if !model_path.exists() {
             bail!("model file not found: {}", model_path.display());
         }
@@ -75,7 +92,7 @@ impl InferenceEngine {
 
         let mut builder = Session::builder()
             .map_err(|err| anyhow!("failed to create ONNX session builder: {err}"))?;
-        let thread_plan = resolve_ort_thread_plan();
+        let thread_plan = resolve_ort_thread_plan(ort_intra_threads);
         builder = builder
             .with_optimization_level(GraphOptimizationLevel::Level3)
             .map_err(|err| anyhow!("failed to configure graph optimization level: {err}"))?;
